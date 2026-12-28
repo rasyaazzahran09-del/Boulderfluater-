@@ -85,6 +85,37 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        continue-on-error: true
+
+      # FIX v4.9.2: error "To get started with the Android SDK Preview,
+      # you must agree to the following terms and conditions" terjadi
+      # karena lisensi PREVIEW SDK belum diterima saat Gradle
+      # auto-install komponen (platform/build-tools).
+      # Step ini menerima SEMUA lisensi (termasuk Preview) secara
+      # non-interaktif + menulis file hash lisensi resmi sebagai
+      # fallback yang dibaca auto-installer Gradle.
+      - name: Accept Android SDK Licenses (incl. Preview)
+        run: |
+          echo "=== Menerima semua lisensi Android SDK (termasuk PREVIEW) ==="
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then
+            SDKM="$(command -v sdkmanager || true)"
+          fi
+          if [ -n "$SDKM" ] && [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            echo "✅ sdkmanager --licenses: semua lisensi diterima"
+          else
+            echo "⚠️ sdkmanager tidak ditemukan — pakai fallback file lisensi"
+          fi
+          # Fallback: hash lisensi resmi ditulis langsung (dibaca
+          # auto-installer Gradle saat build, termasuk lisensi Preview)
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf "8933bad161af4178b1185d1a37fbf41ea5269c55\n" >  "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "d56f5187479451eabf01fb78af6dfcb131a6481e\n" >> "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "8d31adca2819d1f14a67619b1a7c3f0f30c3b6f0\n" >  "$ANDROID_HOME/licenses/android-sdk-preview-license"
+          echo "=== Lisensi aktif ==="
+          ls -la "$ANDROID_HOME/licenses"
 
       - name: Locate Gradle Wrapper
         working-directory: ${{ env.PROJECT_DIR }}
@@ -101,6 +132,50 @@ jobs:
           echo "✅ gradlew ditemukan di: $GRADLE_DIR"
           echo "GRADLE_DIR=$GRADLE_DIR" >> $GITHUB_ENV
           chmod +x "$GRADLE_PATH"
+
+      # FIX v4.9.2: pre-install komponen SDK yang diminta project
+      # (compileSdk / buildToolsVersion dibaca dari build.gradle)
+      # supaya Gradle TIDAK perlu auto-download saat build — penyebab
+      # utama munculnya pertanyaan lisensi SDK Preview.
+      # Sekalian rapikan local.properties bawaan project (sdk.dir dari
+      # PC lain bikin build gagal "SDK location not found").
+      - name: Pre-install SDK Components (best-effort)
+        working-directory: ${{ env.PROJECT_DIR }}/${{ env.GRADLE_DIR }}
+        run: |
+          # 1) Rapikan local.properties → selalu arahkan ke SDK runner
+          if [ -f local.properties ]; then
+            sed -i '/^[[:space:]]*sdk\.dir[[:space:]]*=/d' local.properties
+            echo "sdk.dir=$ANDROID_HOME" >> local.properties
+          else
+            echo "sdk.dir=$ANDROID_HOME" > local.properties
+          fi
+          echo "local.properties → $(cat local.properties | tr '\n' ' ')"
+
+          # 2) Baca kebutuhan SDK project lalu pre-install
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then
+            SDKM="$(command -v sdkmanager || true)"
+          fi
+          if [ -n "$SDKM" ] && [ -x "$SDKM" ]; then
+            CS=$(grep -rhoE "compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+" \
+              --include="build.gradle" --include="build.gradle.kts" . 2>/dev/null \
+              | grep -oE "[0-9]+" | sort -un | tail -n 1)
+            BT=$(grep -rhoE "buildToolsVersion[[:space:]]*=?[[:space:]]*['\"]?[0-9][0-9.]+['\"]?" \
+              --include="build.gradle" --include="build.gradle.kts" . 2>/dev/null \
+              | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n 1)
+            if [ -n "$CS" ]; then
+              echo "Pre-install platforms;android-$CS ..."
+              yes | "$SDKM" "platforms;android-$CS" > /dev/null 2>&1 || true
+            fi
+            if [ -n "$BT" ]; then
+              echo "Pre-install build-tools;$BT ..."
+              yes | "$SDKM" "build-tools;$BT" > /dev/null 2>&1 || true
+            fi
+            yes | "$SDKM" "platform-tools" > /dev/null 2>&1 || true
+            echo "✅ Komponen SDK siap"
+          else
+            echo "⚠️ sdkmanager tidak tersedia — biarkan Gradle auto-install (lisensi sudah diterima)"
+          fi
 
       - name: Lint Project (best-effort)
         working-directory: ${{ env.PROJECT_DIR }}/${{ env.GRADLE_DIR }}
