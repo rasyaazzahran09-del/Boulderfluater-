@@ -87,6 +87,31 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      # FIX v4.9.2: terima SEMUA lisensi Android SDK (termasuk Preview)
+      # sebelum build — cegah error "To get started with the Android SDK
+      # Preview, you must agree to the following terms and conditions"
+      # saat Gradle auto-install komponen SDK.
+      - name: Accept Android SDK Licenses (incl. Preview)
+        run: |
+          echo "=== Menerima semua lisensi Android SDK (termasuk PREVIEW) ==="
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then
+            SDKM="$(command -v sdkmanager || true)"
+          fi
+          if [ -n "$SDKM" ] && [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            echo "✅ sdkmanager --licenses: semua lisensi diterima"
+          else
+            echo "⚠️ sdkmanager tidak ditemukan — pakai fallback file lisensi"
+          fi
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf "8933bad161af4178b1185d1a37fbf41ea5269c55\n" >  "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "d56f5187479451eabf01fb78af6dfcb131a6481e\n" >> "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$ANDROID_HOME/licenses/android-sdk-license"
+          printf "8d31adca2819d1f14a67619b1a7c3f0f30c3b6f0\n" >  "$ANDROID_HOME/licenses/android-sdk-preview-license"
+          echo "=== Lisensi aktif ==="
+          ls "$ANDROID_HOME/licenses"
+
       - name: Setup Flutter
         uses: subosito/flutter-action@main
         with:
